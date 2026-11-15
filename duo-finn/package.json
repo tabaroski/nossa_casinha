@@ -1,0 +1,21 @@
+{
+  "name": "duo-finn",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Finanças em casal — painel compartilhado em tempo real (Vercel ou Raspberry Pi)",
+  "type": "module",
+  "engines": {
+    "node": ">=22.13"
+  },
+  "scripts": {
+    "start": "node --disable-warning=ExperimentalWarning src/server/node.js",
+    "dev": "node --disable-warning=ExperimentalWarning --watch-path=src src/server/node.js",
+    "reset-password": "node --disable-warning=ExperimentalWarning scripts/reset-password.js",
+    "backup": "node --disable-warning=ExperimentalWarning scripts/backup.js",
+    "check": "node --disable-warning=ExperimentalWarning scripts/self-test.js",
+    "stress": "node --disable-warning=ExperimentalWarning scripts/stress-test.js"
+  },
+  "dependencies": {
+    "postgres": "^3.4.7"
+  }
+}

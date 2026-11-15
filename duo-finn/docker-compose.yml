@@ -1,0 +1,13 @@
+services:
+  duofinn:
+    build: .
+    container_name: duofinn
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+    volumes:
+      - ./data:/app/data
+    environment:
+      # - SETUP_TOKEN=um-codigo-secreto
+      # - PUBLIC_URL=https://financas.seudominio.com
+      - BACKUP_KEEP=14
