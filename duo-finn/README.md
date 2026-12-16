@@ -17,6 +17,7 @@ Cada um entra com o próprio login, do próprio celular, de qualquer rede — e 
 - **Divisão da casa** — quem paga cada conta (toque para trocar), meio a meio, pela renda ou personalizado, e o “acerto” do mês (“Esposa te devolve R$ 533,68 no Pix”).
 - **Cartões** — faturas mês a mês, compras parceladas que se espalham pelas faturas, limite livre, fatura paga/aberta/fechada.
 - **Assinaturas no cartão** — streaming, apps, academia: cadastre uma vez e ela entra em todas as faturas, sem prazo. Reajuste vale “daqui pra frente” (as faturas antigas não mudam) e dá para encerrar quando cancelar.
+- **Gastos por categoria** — o quadro da planilha na página inicial: **planejado × real × diferença** por categoria (mercado, alimentação, transporte, lazer…), com barra de quanto já foi usado e o que passou do planejado em vermelho. Toque numa categoria para ver o que entrou nela. Dá para ver só os seus gastos (contas da casa pela sua parte) ou os do casal, e cada um define o próprio planejado.
 - **Moradia** — quanto da renda vai para morar, com a referência de 30%.
 - **Obra/financiamento** — valor estimado até lançar o real, histórico e andamento.
 - **Fluxo de caixa, Nossa casa, Nossa reserva, Nossa renda, Contas da casa** — as telas da barra lateral.
@@ -24,6 +25,7 @@ Cada um entra com o próprio login, do próprio celular, de qualquer rede — e 
 - **Notificações**: contas vencendo/atrasadas, fatura fechando, acerto pendente e o que a outra pessoa alterou.
 - Funciona **offline**: as mudanças ficam guardadas no aparelho e sincronizam quando a internet volta.
 - Tema claro/escuro, layout de celular, instalável como app (PWA), backup e restauração.
+- **Agentes de IA (MCP)** — conecte o Muse (WhatsApp), o Claude ou outro agente compatível e lance gastos, compras no cartão e assinaturas conversando; o que o agente faz aparece na hora para os dois, com o nome dele no histórico. Veja [Agentes de IA](#agentes-de-ia-muse-claude--mcp).
 
 ## Como a edição a dois funciona
 
@@ -35,7 +37,7 @@ Os dados ficam no servidor (SQLite no Raspberry Pi ou Postgres na Vercel). Cada 
 - Se uma apagar algo que a outra estava editando, a edição é recusada com um aviso.
 - No **Raspberry Pi** a atualização é instantânea (Server-Sent Events). Na **Vercel** os aparelhos consultam a cada ~3 s enquanto alguém está usando (e param quando a aba fica escondida, para o banco poder dormir).
 
-Tudo isso é testado automaticamente: `npm run check` (21 verificações de API) e `npm run stress` (300 edições simultâneas sem perder nada).
+Tudo isso é testado automaticamente: `npm run check` (38 verificações de API, incluindo gastos por categoria, o login dos agentes e o MCP) e `npm run stress` (300 edições simultâneas sem perder nada).
 
 ---
 
@@ -130,7 +132,54 @@ Os planos gratuitos da Vercel e do Neon atendem bem um casal. Na Vercel a sincro
 2. **Contas da casa** — cadastre aluguel, condomínio, luz… escolhendo se é **da casa** (dividida) ou **pessoal**, quem paga e o dia do vencimento.
 3. **Cartões** — cadastre os cartões (dia de fechamento e vencimento, limite) e lance as compras, à vista ou parceladas. Se preferir não lançar compra por compra, use **Ajustar valor** na fatura.
 4. **Nossa casa** — escolha como dividem (meio a meio, pela renda ou personalizado). O card “Divisão da casa” mostra quem devolve quanto no fim do mês.
-5. Começou com os dados de exemplo? Em **Nossa renda → Dados → Apagar tudo** você limpa e começa do zero (as pessoas e os logins continuam).
+5. **Gastos por categoria** (página inicial) — toque em **Definir planejado** e preencha quanto quer gastar por mês em cada categoria (vale a partir do mês aberto).
+   O **real** soma as contas do mês, as compras no cartão e os gastos lançados. Compras no cartão contam **no mês em que foram feitas** (parceladas: uma parcela por mês);
+   se preferir pelo mês da fatura, troque na mesma tela.
+6. Começou com os dados de exemplo? Em **Nossa renda → Dados → Apagar tudo** você limpa e começa do zero (as pessoas e os logins continuam).
+
+## Agentes de IA (Muse, Claude…) — MCP
+
+O Duo Finn tem um **servidor MCP** embutido: agentes de IA conectam nele com o seu login e passam a consultar e lançar
+nas finanças da casa. No app, a tela **Integrações** (barra lateral, em Ajustes) mostra o endereço, o passo a passo e quem está conectado.
+
+**Endereço do conector:** `https://seu-endereço/api/mcp` — por exemplo `https://seu-projeto.vercel.app/api/mcp`.
+
+**Muse (inclusive pelo WhatsApp):** no app do Muse, **Configurações → Conectores → Conectores personalizados** → cole o endereço →
+entre com seu e-mail e senha do Duo Finn → **Permitir**. Depois é só mandar: *“lança 87,30 de mercado no Duo Finn”*.
+
+**Claude:** **Personalizar → Conectores → Adicionar conector personalizado** → cole o endereço → **Conectar** → entre e **Permitir**.
+
+Qualquer outro agente compatível com MCP funciona do mesmo jeito (login OAuth). Para automações que pedem uma chave
+(n8n, scripts), gere um **token pessoal** em Integrações e envie no cabeçalho `Authorization: Bearer <token>`.
+
+**O que o agente pode fazer**
+
+| Ferramenta | Para quê |
+|---|---|
+| `ver_contexto` | pessoas, cartões (fechamento, fatura aberta, limite), categorias e a data de hoje |
+| `resumo_do_mes` | renda, sobra prevista de cada um, contas pagas/pendentes/atrasadas, faturas, acerto do casal, reserva |
+| `listar_contas` · `ver_fatura` · `listar_lancamentos` | contas do mês, fatura de um cartão (com parcelas e assinaturas), gastos/receitas/compras com busca |
+| `gastos_por_categoria` | planejado × real × diferença por categoria (“quanto ainda posso gastar de mercado?”) |
+| `lancar_gasto` · `lancar_receita` | gasto no Pix/débito/dinheiro (sai do “dia a dia”) e receita avulsa |
+| `lancar_compra_cartao` | compra à vista ou parcelada — a fatura certa sai do dia de fechamento do cartão |
+| `adicionar_assinatura` | cobrança mensal sem fim no cartão |
+| `marcar_conta_paga` | marca/desmarca uma conta ou fatura pelo nome (“luz”, “fatura do nubank”) |
+| `desfazer_lancamento` | apaga algo que **um agente** lançou (o que foi lançado no app não pode ser apagado por aqui) |
+| `importar_compras_cartao` | importa várias compras de uma vez sem duplicar (cada uma com um `id_externo`), e separa as que parecem já lançadas à mão |
+
+Exemplos: *“quanto sobra pra mim esse mês?”*, *“paguei a luz”*, *“comprei um tênis de 600 em 3x no Nubank”*,
+*“assinei o Spotify Família, 34,90 no Itaú”*, *“o que tem na fatura do Santander de janeiro?”*, *“desfaz o último lançamento”*.
+
+**Segurança**
+- Cada pessoa conecta com o **próprio login** e escolhe o acesso: **Ver e lançar** ou **Só ver**. A tela mostra para qual site você vai voltar.
+- O pedido de conexão só pode ser aprovado no mesmo navegador em que começou (um link repassado não funciona).
+- Login OAuth 2.1 com PKCE; tokens guardados só como *hash*; o acesso vence em 1 hora e é renovado sozinho (sem uso por 90 dias, expira).
+- Tudo o que o agente faz passa pela mesma validação do app, aparece na hora para os dois, no **sino** e no histórico (“Claude lançou um gasto: Mercado (R$ 87,30)”).
+- **Desconectar** em Integrações corta o acesso na hora (qualquer um dos dois pode desconectar qualquer conexão da casa).
+
+**No Raspberry Pi** os agentes acessam pela internet, a partir da nuvem deles: o Duo Finn precisa de um endereço público com
+HTTPS (Cloudflare Tunnel, acima, ou `tailscale funnel 3000`). Tailscale privado ou IP da rede de casa não servem para isso.
+Coloque esse endereço em `PUBLIC_URL` no `.env`.
 
 ## Backup
 
@@ -156,7 +205,8 @@ Na Vercel: rode o mesmo comando no seu computador com a string do Neon: `DATABAS
 | `DATA_DIR` | pasta do SQLite e dos backups | `./data` |
 | `DATABASE_URL` | usa Postgres em vez de SQLite (obrigatório na Vercel) | — |
 | `SETUP_TOKEN` | código exigido na primeira configuração | — |
-| `PUBLIC_URL` | endereço usado nos links de convite | detectado |
+| `PUBLIC_URL` | endereço público (links de convite e conector dos agentes de IA) | detectado |
+| `APP_TIMEZONE` | fuso usado como “hoje” pelos agentes de IA | `America/Sao_Paulo` |
 | `BACKUP_KEEP` | quantos backups diários manter no Pi (`0` desliga) | `14` |
 
 ## Estrutura
@@ -166,7 +216,8 @@ public/            app (HTML, CSS, JS em módulos — sem etapa de build)
   js/data/         modelo de domínio (cálculos) e store de sincronização
   js/pages/        telas · js/app/ barra lateral, formulários, ações
   js/shared/       operações e dados de exemplo (usados no navegador e no servidor)
-src/server/        API (um handler para Pi e Vercel), autenticação, validação, bancos
+src/server/        API (um handler para Pi e Vercel), autenticação, validação, bancos,
+                   login dos agentes (oauth.js) e servidor MCP (mcp.js, tools.js)
 api/index.js       entrada da Vercel
 scripts/           autoteste, estresse, backup, redefinir senha
 deploy/            instalador do Raspberry Pi (systemd)

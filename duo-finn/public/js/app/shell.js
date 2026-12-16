@@ -19,6 +19,7 @@ const NAV = [
   { group: 'Ajustes', items: [
     { page: 'renda', label: 'Nossa renda', icon: 'cash-banknote' },
     { page: 'contas', label: 'Contas da casa', icon: 'home-garage' },
+    { page: 'integracoes', label: 'Integrações', icon: 'plug-connected' },
   ] },
 ];
 
@@ -132,9 +133,17 @@ function notifList(m, s) {
   const list = m.notifications();
   const partner = m.partner;
   for (const a of s.state.activity || []) {
-    if (!partner || a.userId !== partner.id || !a.note) continue;
+    if (!a.note) continue;
     const age = Date.now() - new Date(a.at).getTime();
     if (age > 7 * 864e5) continue;
+    if (a.via) {
+      // feito por um agente de IA (Muse, Claude…): avisa os dois — aconteceu fora do app
+      const who = m.personById(a.userId);
+      const by = who ? (who.id === m.me?.id ? 'conectado por você' : `conectado por ${who.name}`) : '';
+      list.push({ id: `act_${a.id}`, tone: 'agent', icon: 'sparkles', title: `${a.via} ${a.note}`, text: [relTime(a.at), by].filter(Boolean).join(' · '), date: a.at.slice(0, 10), action: { type: 'go', page: 'integracoes' } });
+      continue;
+    }
+    if (!partner || a.userId !== partner.id) continue;
     list.push({ id: `act_${a.id}`, tone: 'person', person: partner, title: `${partner.name} ${a.note}`, text: relTime(a.at), date: a.at.slice(0, 10) });
   }
   return list;
@@ -162,6 +171,7 @@ function Notifications({ close }) {
     if (!n.action) return;
     if (n.action.type === 'month') { setUI({ month: n.action.month }); go('visao'); }
     if (n.action.type === 'page') { setUI({ month: n.action.month }); go(n.action.page, n.action.card ? { card: n.action.card } : {}); }
+    if (n.action.type === 'go') go(n.action.page);
     if (n.action.type === 'obra') {
       const bill = store.get(n.action.bill);
       if (bill) openModal(ObraActualForm, { bill, month: n.action.month });

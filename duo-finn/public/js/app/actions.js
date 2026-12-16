@@ -5,7 +5,7 @@ import { newId } from '../shared/ops.js';
 import { brl } from '../lib/money.js';
 import { monthTiny, monthNameLower, addMonths, todayStr } from '../lib/dates.js';
 import { toast } from '../ui/core.js';
-import { valueAt, occurs, statementFor, subscriptionValueAt } from '../data/model.js';
+import { valueAt, occurs, statementFor, subscriptionValueAt, CATEGORIES } from '../data/model.js';
 
 const nowISO = () => new Date().toISOString();
 const meId = () => getModel().me?.id;
@@ -303,6 +303,36 @@ export function saveReserve(data) {
 // ---------- pessoas e ajustes ----------
 export function savePerson(person, data) {
   return run([{ id: person.id, type: 'person', set: data }], `atualizou o perfil de ${data.name || person.name}`);
+}
+
+// ---------- planejado por categoria ----------
+// values: { categoria: centavos } — vale a partir do mês M (meses anteriores ficam como estavam)
+export function saveBudgets(personId, values, M, basis) {
+  const m = getModel();
+  const p = m.personById(personId);
+  if (!p) return false;
+  const set = {};
+  for (const c of CATEGORIES) {
+    if (!(c.id in values)) continue;
+    const v = Math.max(0, values[c.id] || 0);
+    if (v === m.budgetOf(personId, c.id, M)) continue;
+    const prev = p.budgets?.[c.id]?.amounts || [];
+    if (!prev.length && !v) continue;
+    set[`budgets.${c.id}.amounts`] = stepAmounts(prev, M, v);
+  }
+  const ops = [];
+  const notes = [];
+  if (Object.keys(set).length) {
+    ops.push({ id: personId, type: 'person', set });
+    const total = CATEGORIES.reduce((acc, c) => acc + Math.max(0, c.id in values ? values[c.id] || 0 : m.budgetOf(personId, c.id, M)), 0);
+    notes.push(`${personId === meId() ? 'atualizou o planejado por categoria' : `atualizou o planejado de ${p.name}`} (${brl(total)}/mês a partir de ${monthTiny(M)})`);
+  }
+  if (basis && basis !== (m.settings.cardBasis || 'compra')) {
+    ops.push({ id: 'settings', type: 'settings', create: !m.byId.get('settings'), set: { cardBasis: basis } });
+    notes.push(`passou a contar as compras no cartão pelo mês ${basis === 'fatura' ? 'da fatura' : 'da compra'}`);
+  }
+  if (!ops.length) return true;
+  return run(ops, notes.join(' e '));
 }
 
 export function saveSettings(data, note = 'alterou os ajustes da casa') {

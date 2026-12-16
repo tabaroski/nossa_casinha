@@ -6,6 +6,7 @@ import { Sidebar, Topbar } from './app/shell.js';
 import { mountLayers, toast, Icon } from './ui/core.js';
 import { Dashboard } from './pages/dashboard.js';
 import { AuthScreen } from './pages/auth.js';
+import { ConnectScreen } from './pages/conectar.js';
 
 const lazyPages = {
   fluxo: () => import('./pages/fluxo.js').then((m) => m.FluxoPage),
@@ -14,6 +15,7 @@ const lazyPages = {
   reserva: () => import('./pages/reserva.js').then((m) => m.ReservaPage),
   renda: () => import('./pages/renda.js').then((m) => m.RendaPage),
   contas: () => import('./pages/contas.js').then((m) => m.ContasPage),
+  integracoes: () => import('./pages/integracoes.js').then((m) => m.IntegracoesPage),
 };
 const loaded = {};
 
@@ -34,6 +36,8 @@ function App() {
   if (u.route.page === 'convite' && u.route.arg && phase !== 'ready') return html`<${AuthScreen} mode="invite" token=${u.route.arg} />`;
   if (phase === 'boot') return html`<div class="boot"><${Icon} name="loader-2" class="spin" /></div>`;
   if (phase === 'auth' || phase === 'setup' || phase === 'error') return html`<${AuthScreen} mode=${phase} />`;
+  // pedido de conexão de um agente de IA (Muse, Claude…): tela de permissão
+  if (u.route.page === 'conectar') return html`<${ConnectScreen} id=${u.route.arg} />`;
   if (u.route.page === 'convite') {
     return html`<div class="auth"><div class="auth-card"><h1>Você já está conectado</h1>
       <p class="lead">Este link é para a outra pessoa criar o acesso dela. Se for você mesmo testando, saia da conta antes de abrir o convite.</p>
@@ -50,7 +54,10 @@ function App() {
 }
 
 applyTheme();
-store.onEvent((type, payload) => { if (type === 'error') toast(payload, { tone: 'error' }); });
+store.onEvent((type, payload) => {
+  if (type === 'error') toast(payload, { tone: 'error' });
+  if (type === 'agent') toast(payload, { icon: 'sparkles', ms: 5000 }); // algo lançado por um agente de IA
+});
 render(html`<${App} />`, document.getElementById('app'));
 mountLayers();
 store.boot();

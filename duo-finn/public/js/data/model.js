@@ -9,16 +9,22 @@ import {
 export const CATEGORIES = [
   { id: 'moradia', label: 'Moradia', icon: 'home' },
   { id: 'consumo', label: 'Contas de consumo', icon: 'bolt' },
-  { id: 'cartao', label: 'Cartão', icon: 'credit-card' },
-  { id: 'reserva', label: 'Reserva', icon: 'pig' },
   { id: 'mercado', label: 'Mercado', icon: 'cart' },
-  { id: 'familia', label: 'Família', icon: 'heart-handshake' },
-  { id: 'saude', label: 'Saúde', icon: 'heartbeat' },
-  { id: 'educacao', label: 'Educação', icon: 'school' },
+  { id: 'alimentacao', label: 'Alimentação', icon: 'tools-kitchen-2', hint: 'iFood, restaurantes, lanches' },
   { id: 'transporte', label: 'Transporte', icon: 'car' },
-  { id: 'assinaturas', label: 'Assinaturas', icon: 'device-tv' },
+  { id: 'saude', label: 'Saúde', icon: 'heartbeat' },
+  { id: 'academia', label: 'Academia', icon: 'barbell' },
+  { id: 'educacao', label: 'Educação', icon: 'school' },
+  { id: 'pessoal', label: 'Pessoal', icon: 'user', hint: 'cuidados pessoais, cabelo, presentes' },
+  { id: 'compras', label: 'Compras', icon: 'tag', hint: 'roupas, eletrônicos, casa' },
   { id: 'lazer', label: 'Lazer', icon: 'confetti' },
+  { id: 'viagens', label: 'Viagens', icon: 'plane' },
+  { id: 'assinaturas', label: 'Assinaturas', icon: 'device-tv' },
+  { id: 'familia', label: 'Família', icon: 'heart-handshake' },
   { id: 'impostos', label: 'Impostos e taxas', icon: 'receipt' },
+  { id: 'investimento', label: 'Investimento', icon: 'trending-up' },
+  { id: 'reserva', label: 'Reserva', icon: 'pig' },
+  { id: 'cartao', label: 'Cartão', icon: 'credit-card', hint: 'fatura sem as compras detalhadas' },
   { id: 'dia-a-dia', label: 'Dia a dia', icon: 'shopping-bag' },
   { id: 'outros', label: 'Outros', icon: 'dots' },
 ];
@@ -432,6 +438,120 @@ export function buildModel(docs, { userId, today = todayStr() } = {}) {
     return { ...r, movements: all, balance, balanceAt, planned };
   }
 
+  // ---- gastos por categoria (planejado × real) ----
+  // Real = contas do mês + compras no cartão + gastos avulsos + aportes na reserva.
+  //  basis 'compra': cada parcela conta no mês em que a compra foi feita (1ª parcela = mês da compra);
+  //  basis 'fatura': conta no mês de vencimento da fatura, como o resto do app.
+  //  mode 'meu': contas e cartões da casa pela sua parte; suas contas, seus cartões e seus gastos inteiros.
+  //  mode 'casal': tudo, dos dois.
+  // Planejado = o que cada pessoa definiu por categoria (person.budgets[cat].amounts, com "a partir de").
+  function budgetOf(pid, cat, M) {
+    const b = personById(pid)?.budgets?.[cat];
+    return b?.amounts?.length ? valueAt(b, M) : 0;
+  }
+
+  function cardCharges(card, M, basis) {
+    const list = purchasesByCard.get(card.id) || [];
+    const out = [];
+    if (basis === 'fatura') {
+      let sum = 0;
+      for (const p of list) {
+        const ch = chargeAt(p, M);
+        if (ch && ch.amount) { out.push({ p, ch, amount: ch.amount }); sum += ch.amount; }
+      }
+      const manual = card.statements?.[M]?.amount;
+      if (manual != null) {
+        if (manual > sum) out.push({ p: null, amount: manual - sum, stmt: M });
+        else if (manual < sum && sum > 0) for (const o of out) o.amount *= manual / sum;
+      }
+      return out;
+    }
+    for (const p of list) {
+      const lag = p.date && p.firstStatement ? Math.max(0, monthDiff(monthOf(p.date), p.firstStatement)) : 0;
+      const ch = chargeAt(p, addMonths(M, lag));
+      if (ch && ch.amount) out.push({ p, ch, amount: ch.amount });
+    }
+    // fatura com valor informado à mão (sem as compras detalhadas): a diferença conta no mês anterior ao vencimento
+    const next = addMonths(M, 1);
+    const manual = card.statements?.[next]?.amount;
+    if (manual != null) {
+      let sum = 0;
+      for (const p of list) { const ch = chargeAt(p, next); if (ch) sum += ch.amount; }
+      if (manual > sum) out.push({ p: null, amount: manual - sum, stmt: next });
+    }
+    return out;
+  }
+
+  function categoryReport(M, { pid = me?.id, mode = 'meu', basis = settings.cardBasis || 'compra' } = {}) {
+    const md = month(M);
+    const casal = mode === 'casal' || !pid;
+    const houseW = casal ? 1 : (md.share[pid] ?? 1);
+    const real = new Map();
+    const add = (cat, amount, item) => {
+      const v = Math.round(amount);
+      if (!v) return;
+      const id = CATEGORY[cat] ? cat : 'outros';
+      if (!real.has(id)) real.set(id, { sum: 0, items: [] });
+      const r = real.get(id);
+      r.sum += v;
+      r.items.push({ ...item, amount: v });
+    };
+    for (const b of S.bills) {
+      if (!occurs(b, M)) continue;
+      const full = valueAt(b, M);
+      if (b.scope === 'casa') add(b.category, full * houseW, { kind: 'conta', name: b.name, full, part: houseW < 1, ref: b });
+      else if (casal || b.ownerId === pid) add(b.category, full, { kind: 'conta', name: b.name, full, ref: b, personId: b.ownerId });
+    }
+    for (const c of S.cards) {
+      if (c.archived) continue;
+      const w = c.scope === 'casa' ? houseW : (casal || c.ownerId === pid ? 1 : 0);
+      if (!w) continue;
+      const label = cardLabel(c);
+      for (const x of cardCharges(c, M, basis)) {
+        if (x.p) {
+          add(x.p.category || 'outros', x.amount * w, {
+            kind: 'cartao', name: x.p.description, card: label, date: x.p.date, full: x.amount, part: w < 1, ref: x.p,
+            inst: x.ch.recurring ? 'assinatura' : x.ch.n > 1 ? `${x.ch.i}/${x.ch.n}` : null,
+          });
+        } else {
+          add('cartao', x.amount * w, { kind: 'fatura', name: `Fatura ${label} de ${monthTiny(x.stmt)}`, card: label, full: x.amount, part: w < 1, ref: c });
+        }
+      }
+    }
+    for (const e of S.entries) {
+      if (e.kind !== 'despesa' || !e.date || monthOf(e.date) !== M) continue;
+      if (!casal && e.personId !== pid) continue;
+      add(e.category || 'dia-a-dia', e.amount, { kind: 'gasto', name: e.description, date: e.date, ref: e, personId: e.personId });
+    }
+    for (const mv of S.movements) {
+      if (mv.kind !== 'aporte' || !mv.date || monthOf(mv.date) !== M) continue;
+      if (!casal && mv.personId !== pid) continue;
+      add('reserva', mv.amount, { kind: 'aporte', name: mv.note || 'Aporte na reserva', date: mv.date, ref: mv, personId: mv.personId });
+    }
+    const people = casal ? S.persons : S.persons.filter((p) => p.id === pid);
+    const planned = new Map();
+    for (const p of people) {
+      for (const cat of Object.keys(p.budgets || {})) {
+        const v = budgetOf(p.id, cat, M);
+        if (v > 0) planned.set(cat, (planned.get(cat) || 0) + v);
+      }
+    }
+    const rows = [...new Set([...real.keys(), ...planned.keys()])].map((id) => {
+      const r = real.get(id);
+      const c = CATEGORY[id] || CATEGORY.outros;
+      const pl = planned.get(id) || 0;
+      const re = r ? r.sum : 0;
+      return { id, label: c.label, icon: c.icon, planned: pl, real: re, diff: pl - re, items: r ? r.items.sort((a, b) => b.amount - a.amount) : [] };
+    }).filter((r) => r.planned || r.real)
+      .sort((a, b) => Math.max(b.planned, b.real) - Math.max(a.planned, a.real) || a.label.localeCompare(b.label));
+    const totals = rows.reduce((t, r) => ({ planned: t.planned + r.planned, real: t.real + r.real, diff: t.diff + r.diff }), { planned: 0, real: 0, diff: 0 });
+    const hasAny = (p) => Object.values(p.budgets || {}).some((b) => (b?.amounts || []).some((x) => x.value > 0));
+    return {
+      M, mode: casal ? 'casal' : 'meu', basis, rows, totals, hasBudgets: totals.planned > 0,
+      missing: casal ? people.filter((p) => !hasAny(p)) : [],
+    };
+  }
+
   // ---- notificações ----
   function notifications() {
     if (!me) return [];
@@ -491,7 +611,7 @@ export function buildModel(docs, { userId, today = todayStr() } = {}) {
     movements: S.movements, settlementsByMonth: S.settlements, reserveDoc: S.reserve, byId,
     month, renda, salary, incomeItems,
     statementAmount, statementLines, subscriptionsOf, statementStatus, cardLimit, closingDate, dueDate, statementFor, cardLabel,
-    reserveInfo, notifications, monthsWithData,
+    reserveInfo, notifications, monthsWithData, categoryReport, budgetOf,
     visibleCards() {
       return S.cards.filter((c) => !c.archived && (c.scope === 'casa' || (me && c.ownerId === me.id)))
         .sort((a, b) => (a.scope === 'casa') - (b.scope === 'casa') || (a.order ?? 0) - (b.order ?? 0));

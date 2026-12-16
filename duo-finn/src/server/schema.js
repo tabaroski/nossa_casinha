@@ -73,21 +73,30 @@ const steps = arrOf(obj({ from: v.ym(), value: v.money() }, ['from', 'value']), 
 const monthMoney = mapOf(YM, v.money(), 1200);
 const monthTrue = mapOf(YM, v.bool(), 1200);
 const paidInfo = obj({ at: v.iso(), by: v.idOrNull() }, ['at']);
-const CATS = ['moradia', 'consumo', 'cartao', 'reserva', 'mercado', 'familia', 'saude', 'educacao', 'transporte', 'assinaturas', 'lazer', 'impostos', 'dia-a-dia', 'outros'];
+const CATS = [
+  'moradia', 'consumo', 'mercado', 'alimentacao', 'transporte', 'saude', 'academia', 'educacao', 'pessoal', 'compras',
+  'lazer', 'viagens', 'assinaturas', 'familia', 'impostos', 'investimento', 'reserva', 'cartao', 'dia-a-dia', 'outros',
+];
+const CAT_KEY = new RegExp(`^(${CATS.join('|')})$`);
+// planejado por categoria: { mercado: { amounts: [{ from: '2026-12', value: 70000 }] }, ... }
+const budgets = mapOf(CAT_KEY, obj({ amounts: steps }, ['amounts']), CATS.length);
 const COLORS = ['blue', 'pink', 'green', 'purple', 'orange', 'teal'];
 const THEMES = ['black', 'graphite', 'orange', 'purple', 'blue', 'red', 'green', 'gold', 'silver'];
-const meta = { createdAt: v.iso(), createdBy: v.idOrNull() };
+// via = nome do agente de IA que criou o item (ex.: "Claude", "Muse"), quando não foi lançado pelo app
+const meta = { createdAt: v.iso(), createdBy: v.idOrNull(), via: v.str(40) };
 
 const SCHEMAS = {
   settings: obj({
     splitMode: v.oneOf('igual', 'proporcional', 'personalizado'),
     shares: mapOf(ID, v.num(0, 100), 10),
     housingRef: v.int(1, 100), housingMax: v.int(10, 100),
-    startMonth: v.ym(), householdName: v.str(60), ...meta,
+    startMonth: v.ym(), householdName: v.str(60),
+    cardBasis: v.oneOf('compra', 'fatura'), // gastos por categoria: compras no cartão contam no mês da compra ou da fatura
+    ...meta,
   }),
   person: obj({
     name: v.str(40, 1), initial: v.str(2), color: v.oneOf(...COLORS), userId: v.idOrNull(), order: v.int(0, 100),
-    diaADia: obj({ amounts: steps }), payday: v.int(1, 31), ...meta,
+    diaADia: obj({ amounts: steps }), payday: v.int(1, 31), budgets, ...meta,
   }, ['name']),
   income: obj({
     personId: v.id(), name: v.str(60, 1), kind: v.oneOf('salario', 'outra'), startMonth: v.ym(), endMonth: v.ymOrNull(),

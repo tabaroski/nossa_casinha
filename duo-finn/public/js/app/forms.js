@@ -8,7 +8,7 @@ import { store, api } from '../data/store.js';
 import {
   saveBill, deleteBill, saveCard, archiveCard, deleteCard, savePurchase, deletePurchase, saveEntry, deleteEntry,
   saveMovement, deleteMovement, setBillActual, clearBillActual, saveIncome, deleteIncome, savePerson, setDiaADia,
-  saveSubscription, endSubscription, reactivateSubscription,
+  saveSubscription, endSubscription, reactivateSubscription, saveBudgets,
 } from './actions.js';
 import { CATEGORIES, CARD_THEMES, PERSON_COLORS, valueAt, hasOverride, statementFor, installmentsOf, iconFor, subscriptionValueAt } from '../data/model.js';
 import { brl } from '../lib/money.js';
@@ -520,3 +520,48 @@ export function openCardForm() {
 }
 
 export { iconFor };
+
+// ---------------- Planejado por categoria ----------------
+export function BudgetForm({ month, personId, close }) {
+  const m = getModel();
+  const M = month || currentMonth();
+  const [pid, setPid] = useState(personId || m.me?.id);
+  const initial = (id) => Object.fromEntries(CATEGORIES.map((c) => [c.id, m.budgetOf(id, c.id, M) || null]));
+  const [vals, setVals] = useState(() => initial(personId || m.me?.id));
+  const [basis, setBasis] = useState(m.settings.cardBasis || 'compra');
+  const rep = m.categoryReport(M, { pid, mode: 'meu', basis });
+  const realOf = Object.fromEntries(rep.rows.map((r) => [r.id, r.real]));
+  const person = m.personById(pid);
+  const isMe = pid === m.me?.id;
+  const total = Object.values(vals).reduce((acc, v) => acc + (v || 0), 0);
+  // categorias com gasto ou planejado primeiro (mais usadas), depois as demais na ordem de sempre
+  const order = [...CATEGORIES].sort((a, b) => ((vals[b.id] || realOf[b.id]) ? 1 : 0) - ((vals[a.id] || realOf[a.id]) ? 1 : 0));
+  const submit = (e) => {
+    e?.preventDefault();
+    saveBudgets(pid, Object.fromEntries(Object.entries(vals).map(([k, v]) => [k, v || 0])), M, basis);
+    close();
+    toast('Planejado salvo');
+  };
+  return html`<form onSubmit=${submit}><${Modal} title="Planejado por categoria" icon="target" close=${close} wide=${true} cls="scroll-body"
+      foot=${html`<span class="muted budget-total left">Total: <b>${brl(total)}</b>/mês</span>
+        <button type="button" class="btn" onClick=${close}>Cancelar</button><button type="submit" class="btn primary">Salvar</button>`}>
+    <p class="modal-desc">Quanto ${isMe ? 'você quer' : `${person?.name} quer`} gastar por mês em cada categoria. Vale a partir de ${monthLabel(M).toLowerCase()} — os meses anteriores não mudam. Deixe em branco o que não quiser planejar. Ao lado, o real de ${monthNameLower(M)}.</p>
+    ${m.persons.length > 1 ? html`<${Field}><${PersonPicker} value=${pid} onChange=${(id) => { setPid(id); setVals(initial(id)); }} labelMe="Meu planejado" /><//>` : null}
+    <div class="budget-list">
+      ${order.map((c) => html`<label class="budget-row" key=${c.id}>
+        <span class="ci"><${Icon} name=${c.icon} /></span>
+        <span class="bt"><span class="t">${c.label}</span><small>${realOf[c.id] ? `real: ${brl(realOf[c.id])}` : c.hint || ''}</small></span>
+        <${MoneyInput} value=${vals[c.id]} onChange=${(v) => setVals({ ...vals, [c.id]: v })} placeholder="—" />
+      </label>`)}
+    </div>
+    <${Field} label="Compras no cartão contam no mês">
+      <div class="radio-list">
+        <label class=${basis === 'compra' ? 'on' : ''}><input type="radio" checked=${basis === 'compra'} onChange=${() => setBasis('compra')} />
+          <span><b>Em que a compra foi feita</b><br/><span class="muted">Como numa planilha. Parceladas: uma parcela em cada mês, a partir do mês da compra.</span></span></label>
+        <label class=${basis === 'fatura' ? 'on' : ''}><input type="radio" checked=${basis === 'fatura'} onChange=${() => setBasis('fatura')} />
+          <span><b>Da fatura (vencimento)</b><br/><span class="muted">Igual ao saldo previsto: o mês em que o dinheiro sai.</span></span></label>
+      </div>
+    <//>
+  <//></form>`;
+}
+

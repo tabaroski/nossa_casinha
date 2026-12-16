@@ -16,9 +16,20 @@ export function exampleOps({ meId, partnerId, today = todayStr() }) {
   const ops = [];
   const create = (id, type, data) => ops.push({ id, type, create: true, set: { ...data, createdAt: now } });
 
-  ops.push({ id: 'settings', type: 'settings', set: { startMonth: B, splitMode: 'igual', housingRef: 30, housingMax: 60 } });
-  ops.push({ id: meId, type: 'person', set: { diaADia: { amounts: [{ from: B, value: R(500) }] }, payday: 5 } });
-  if (partnerId) ops.push({ id: partnerId, type: 'person', set: { diaADia: { amounts: [{ from: B, value: R(600) }] }, payday: 5 } });
+  // cardBasis 'fatura': no exemplo as faturas futuras têm só o total (sem as compras), então os gastos por categoria
+  // seguem o mês da fatura — e fecham com o saldo previsto
+  ops.push({ id: 'settings', type: 'settings', set: { startMonth: B, splitMode: 'igual', housingRef: 30, housingMax: 60, cardBasis: 'fatura' } });
+  // planejado por categoria (card "Gastos por categoria")
+  const plan = (o) => Object.fromEntries(Object.entries(o).map(([k, v]) => [k, { amounts: [{ from: B, value: R(v) }] }]));
+  ops.push({ id: meId, type: 'person', set: { diaADia: { amounts: [{ from: B, value: R(500) }] }, payday: 5, budgets: plan({
+    moradia: 4400, compras: 3600, familia: 3000, cartao: 2800, reserva: 2000, viagens: 1200, mercado: 1400, saude: 900,
+    alimentacao: 600, transporte: 800, educacao: 450, assinaturas: 330, consumo: 250, academia: 180, lazer: 300, pessoal: 150,
+  }) } });
+  if (partnerId) {
+    ops.push({ id: partnerId, type: 'person', set: { diaADia: { amounts: [{ from: B, value: R(600) }] }, payday: 5, budgets: plan({
+      moradia: 4400, cartao: 3800, reserva: 2000, educacao: 1250, saude: 450, consumo: 300, pessoal: 300, lazer: 400,
+    }) } });
+  }
 
   // ---- renda ----
   create('ex-inc-me', 'income', { personId: meId, name: 'Salário', kind: 'salario', startMonth: B, endMonth: null, amounts: [{ from: B, value: R(28000) }], day: 5 });
@@ -53,7 +64,7 @@ export function exampleOps({ meId, partnerId, today = todayStr() }) {
     amounts: [{ from: B, value: R(value) }],
   });
   minha('ex-familia', 'Ajuda pra família', 3000, 5, 'familia');
-  minha('ex-academia', 'Academia', 179.9, 5, 'saude');
+  minha('ex-academia', 'Academia', 179.9, 5, 'academia');
   minha('ex-saude', 'Plano de saúde', 689.9, 8, 'saude');
   minha('ex-seguro', 'Seguro do carro', 310, 10, 'transporte');
   minha('ex-ingles', 'Escola de inglês', 450, 10, 'educacao');
@@ -92,16 +103,16 @@ export function exampleOps({ meId, partnerId, today = todayStr() }) {
   });
   buy('ex-pc-mercado', 'Supermercado Pão de Açúcar', 1186.4, 19, 'mercado');
   buy('ex-pc-posto', 'Posto Shell', 289.9, 21, 'transporte');
-  buy('ex-pc-ifood', 'iFood', 143.7, 18, 'lazer');
-  buy('ex-pc-latam', 'Passagens LATAM', 3600, 12, 'lazer', 3, addMonths(B, -2));
-  buy('ex-pc-notebook', 'Notebook', 8999.9, 17, 'outros', 10, addMonths(B, -9));
-  buy('ex-pc-restaurante', 'Restaurante', 612.5, 26, 'lazer');
+  buy('ex-pc-ifood', 'iFood', 143.7, 18, 'alimentacao');
+  buy('ex-pc-latam', 'Passagens LATAM', 3600, 12, 'viagens', 3, addMonths(B, -2));
+  buy('ex-pc-notebook', 'Notebook', 8999.9, 17, 'compras', 10, addMonths(B, -9));
+  buy('ex-pc-restaurante', 'Restaurante', 612.5, 26, 'alimentacao');
   buy('ex-pc-farmacia', 'Farmácia', 167.3, 28, 'saude');
-  buy('ex-pc-amazon', 'Amazon', 459.9, 24, 'outros');
-  buy('ex-pc-roupas', 'Roupas', 1240, 22, 'outros');
+  buy('ex-pc-amazon', 'Amazon', 459.9, 24, 'compras');
+  buy('ex-pc-roupas', 'Roupas', 1240, 22, 'compras');
   buy('ex-pc-uber', 'Uber', 96.4, 20, 'transporte');
   buy('ex-pc-cinema', 'Cinema', 88, 19, 'lazer');
-  buy('ex-pc-esporte', 'Artigos esportivos', 1546.81, 15, 'outros');
+  buy('ex-pc-esporte', 'Artigos esportivos', 1546.81, 15, 'compras');
   // assinaturas: entram em todas as faturas, sem prazo (juntas somam R$ 68,80 — o total de dezembro continua R$ 7.999,70)
   const assinatura = (id, description, value, desde) => create(id, 'purchase', {
     cardId: 'ex-card-santander', description, amount: R(value), installments: 1, recurring: true,
@@ -109,6 +120,11 @@ export function exampleOps({ meId, partnerId, today = todayStr() }) {
   });
   assinatura('ex-sub-netflix', 'Netflix', 44.9, addMonths(B, -14));
   assinatura('ex-sub-spotify', 'Spotify', 23.9, addMonths(B, -6));
+
+  // ---- gastos do dia a dia (Pix/débito) ----
+  create('ex-ent-padaria', 'entry', { kind: 'despesa', personId: meId, amount: R(23.5), date: dateIn(B, 3), description: 'Padaria', category: 'mercado' });
+  create('ex-ent-uber', 'entry', { kind: 'despesa', personId: meId, amount: R(32), date: dateIn(B, 6), description: 'Uber', category: 'transporte' });
+  if (partnerId) create('ex-ent-farmacia', 'entry', { kind: 'despesa', personId: partnerId, amount: R(58.9), date: dateIn(B, 4), description: 'Farmácia', category: 'saude' });
 
   // ---- reserva ----
   ops.push({ id: 'reserve', type: 'reserve', create: true, set: { name: 'Nossa reserva', goal: R(120000), initialBalance: R(86400), since: B } });

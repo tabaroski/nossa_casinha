@@ -1,14 +1,14 @@
 // Visão geral — o painel do layout original, calculado a partir dos dados do casal
 import { html, useState, useRef, useLayoutEffect, useEffect } from '../vendor/preact-htm.js';
-import { Icon, Money, Avatar, Dot, Illus, openModal, togglePopover, closePopover, toast } from '../ui/core.js';
-import { useModel, useUI, setUI, go, viewMonth, ui } from '../app/state.js';
+import { Icon, Money, Avatar, Dot, Illus, openModal, togglePopover, closePopover, toast, Modal } from '../ui/core.js';
+import { useModel, useUI, setUI, go, viewMonth, ui, getModel } from '../app/state.js';
 import { brl, pct, parseBRL, toInput } from '../lib/money.js';
 import {
   addMonths, monthNameLower, monthShort, parseYM, relDays, fmtDM, monthTiny, todayStr, daysBetween, dateIn, monthOf,
 } from '../lib/dates.js';
 import { togglePaid, setPayer, markSettlement, unmarkSettlement, setSalary } from '../app/actions.js';
-import { BillForm, CardForm, ObraActualForm, ObraForm, PurchaseForm } from '../app/forms.js';
-import { iconFor, valueAt, hasOverride, occurs } from '../data/model.js';
+import { BillForm, CardForm, ObraActualForm, ObraForm, PurchaseForm, EntryForm, MovementForm, BudgetForm } from '../app/forms.js';
+import { iconFor, valueAt, hasOverride, occurs, CATEGORY as CATEGORIES_BY_ID } from '../data/model.js';
 import { CardVisual } from '../ui/card-visual.js';
 
 const fmtPctBR = (v) => `${v.toFixed(1).replace('.', ',')}%`;
@@ -33,6 +33,7 @@ export function Dashboard() {
       <${ContasCard} m=${m} md=${md} M=${M} dark=${dark} />
       <${MoradiaCard} m=${m} md=${md} M=${M} dark=${dark} />
     </div>
+    <div class="dash-full dash-cat"><${CategoriasCard} m=${m} M=${M} /></div>
     ${obras.map((b) => html`<div class="dash-full" key=${b.id}><${ObraCard} m=${m} bill=${b} M=${M} dark=${dark} /></div>`)}
   </div>`;
 }
@@ -370,6 +371,110 @@ function MoradiaCard({ m, md, M, dark }) {
     </div>
     ${!data.items.length ? html`<div class="empty">Nenhuma conta de moradia neste mês.</div>` : null}
   </section>`;
+}
+
+// ---------------- Gastos por categoria (planejado × real) ----------------
+const diffText = (d) => (d < 0 ? `− ${brl(-d)}` : brl(d));
+
+function CategoriasCard({ m, M }) {
+  const mode = ui.catMode === 'casal' && m.partner ? 'casal' : 'meu';
+  const rep = m.categoryReport(M, { pid: m.me.id, mode });
+  const t = rep.totals;
+  const has = rep.hasBudgets;
+  const over = has && t.diff < 0;
+  const top = Math.max(1, ...rep.rows.map((r) => r.real));
+  const edit = () => openModal(BudgetForm, { month: M });
+  const fill = has ? Math.min(100, t.planned ? (t.real / t.planned) * 100 : 100) : 0;
+  const overs = has ? rep.rows.filter((r) => r.diff < 0).sort((a, b) => a.diff - b.diff) : [];
+  return html`<section class="card categorias">
+    <div class="cat-side">
+      <div class="card-title">Gastos por categoria</div>
+      <div class="label first">${mode === 'casal' ? 'O que vocês gastaram' : 'O que você gastou'} em ${monthNameLower(M)}</div>
+      <${Money} cents=${t.real} size="lg" />
+      ${has ? html`<div class="status">
+          <span class=${`ok ${over ? 'bad' : ''}`}><${Icon} name=${over ? 'alert-triangle' : 'check'} />${over ? `${brl(-t.diff)} acima do planejado` : `sobram ${brl(t.diff)}`}</span>
+          <span class="ref">de ${brl(t.planned)} planejados</span>
+        </div>
+        <div class="gauge cat-gauge" role="img" aria-label=${`${Math.round((t.real / (t.planned || 1)) * 100)}% do planejado`}>
+          <div class=${`fill ${over ? 'bad' : ''}`} style=${`width:${fill}%`}></div>
+        </div>`
+      : html`<div class="status"><span class="ref">Defina quanto planeja gastar em cada categoria para comparar.</span></div>`}
+      ${m.partner ? html`<div class="seg" role="tablist">
+        <button role="tab" class=${mode === 'meu' ? 'on' : ''} onClick=${() => setUI({ catMode: 'meu' })}>Meus gastos</button>
+        <button role="tab" class=${mode === 'casal' ? 'on' : ''} onClick=${() => setUI({ catMode: 'casal' })}>Do casal</button>
+      </div>` : null}
+      <button class="btn cat-edit" onClick=${edit}><${Icon} name="target" />${has ? 'Editar planejado' : 'Definir planejado'}</button>
+      ${has ? html`<div class="cat-alerts">
+        <div class="sub-title">${overs.length ? 'Acima do planejado' : 'Dentro do planejado'}</div>
+        ${overs.length ? html`<div class="who-list">${overs.slice(0, 5).map((r) => html`<button class="who-row" key=${r.id} onClick=${() => openModal(CategoryDetail, { id: r.id, M, mode })}>
+            <${Icon} name=${r.icon} class="ci-sm" /><span class="name">${r.label}</span><span class="v red-t">${diffText(r.diff)}</span></button>`)}</div>`
+        : html`<div class="cat-ok"><${Icon} name="circle-check" />Nenhuma categoria passou do planejado em ${monthNameLower(M)}.</div>`}
+      </div>` : null}
+      <p class="cat-note">${mode === 'meu' ? 'Contas e cartões da casa entram pela sua parte. ' : ''}Compras no cartão contam no mês ${rep.basis === 'fatura' ? 'da fatura' : 'em que foram feitas (parceladas: uma parcela por mês)'}.</p>
+    </div>
+    <div class="cat-main">
+      ${rep.rows.length ? html`<div class="cat-table" role="table">
+        <div class="cat-row cat-th" role="row">
+          <span></span><span>Categoria</span><span class="num pl">Planejado</span><span class="num">Real</span><span class="num">Diferença</span>
+        </div>
+        ${rep.rows.map((r) => {
+          const pctUsed = r.planned ? (r.real / r.planned) * 100 : has ? 100 : (r.real / top) * 100;
+          const bad = has && r.diff < 0;
+          return html`<button class="cat-row" role="row" key=${r.id} onClick=${() => openModal(CategoryDetail, { id: r.id, M, mode })}>
+            <span class="ci"><${Icon} name=${r.icon} /></span>
+            <span class="cn"><span class="t">${r.label}</span><span class="bar"><i class=${bad ? 'bad' : has ? '' : 'plain'} style=${`width:${Math.max(r.real ? 2 : 0, Math.min(100, pctUsed))}%`}></i></span></span>
+            <span class="num pl">${r.planned ? brl(r.planned) : html`<span class="muted">—</span>`}</span>
+            <span class="num re">${brl(r.real)}${r.planned ? html`<small>de ${brl(r.planned)}</small>` : null}</span>
+            <span class=${`num df ${bad ? 'neg' : ''}`}>${has ? diffText(r.diff) : html`<span class="muted">—</span>`}</span>
+          </button>`;
+        })}
+        <div class="cat-row cat-tf" role="row">
+          <span></span><span>Total</span><span class="num pl">${has ? brl(t.planned) : '—'}</span><span class="num re">${brl(t.real)}</span>
+          <span class=${`num df ${over ? 'neg' : has ? 'pos' : ''}`}>${has ? diffText(t.diff) : '—'}</span>
+        </div>
+      </div>` : html`<div class="empty"><${Icon} name="chart-pie" />Nenhum gasto em ${monthNameLower(M)} ainda.<br/>Contas, compras no cartão e gastos lançados aparecem aqui por categoria.</div>`}
+      ${has && rep.missing.length ? html`<div class="note-box mt12">${rep.missing.map((p) => p.name).join(' e ')} ainda não definiu o planejado — o total planejado do casal conta só o de quem definiu.</div>` : null}
+    </div>
+  </section>`;
+}
+
+const KIND_ICON = { conta: 'receipt', cartao: 'credit-card', fatura: 'credit-card', gasto: 'shopping-bag', aporte: 'pig' };
+
+function CategoryDetail({ id, M, mode, close }) {
+  const m = useModel();
+  const rep = m.categoryReport(M, { pid: m.me.id, mode });
+  const r = rep.rows.find((x) => x.id === id) || { id, label: '', items: [], planned: 0, real: 0, diff: 0 };
+  const who = (pid) => (mode === 'casal' && pid ? ` · ${pid === m.me.id ? 'você' : m.personById(pid)?.name || ''}` : '');
+  const sub = (it) => {
+    if (it.kind === 'conta') return `${it.ref.scope === 'casa' ? (it.part ? `conta da casa · sua parte de ${brl(it.full)}` : 'conta da casa') : 'conta pessoal'}${who(it.personId)}`;
+    if (it.kind === 'cartao') return `${it.card} · ${fmtDM(it.date)}${it.inst ? ` · ${it.inst === 'assinatura' ? 'assinatura' : `parcela ${it.inst}`}` : ''}${it.part ? ' · sua parte' : ''}`;
+    if (it.kind === 'fatura') return `${it.card} · valor da fatura sem as compras detalhadas`;
+    if (it.kind === 'gasto') return `gasto avulso · ${fmtDM(it.date)}${who(it.personId)}${it.ref.via ? ` · via ${it.ref.via}` : ''}`;
+    return `aporte na reserva · ${fmtDM(it.date)}${who(it.personId)}`;
+  };
+  const open = (it) => {
+    if (it.kind === 'conta') openModal(BillForm, { bill: it.ref, month: M });
+    else if (it.kind === 'cartao') openModal(PurchaseForm, { purchase: it.ref, month: M });
+    else if (it.kind === 'gasto') openModal(EntryForm, { entry: it.ref });
+    else if (it.kind === 'aporte') openModal(MovementForm, { movement: it.ref });
+    else { close(); go('cartoes', { card: it.ref.id }); }
+  };
+  const c = (CATEGORIES_BY_ID[id] || {});
+  return html`<${Modal} title=${`${c.label || r.label} em ${monthNameLower(M)}`} icon=${c.icon || 'dots'} close=${close}
+      foot=${html`<button class="btn left" onClick=${() => openModal(BudgetForm, { month: M })}><${Icon} name="target" />Editar planejado</button><button class="btn primary" onClick=${close}>Fechar</button>`}>
+    <div class="cat-kpis">
+      <div><div class="label">Planejado</div><div class="v">${r.planned ? brl(r.planned) : '—'}</div></div>
+      <div><div class="label">Real</div><div class="v">${brl(r.real)}</div></div>
+      <div><div class="label">Diferença</div><div class=${`v ${rep.hasBudgets && r.diff < 0 ? 'red-t' : ''}`}>${rep.hasBudgets ? diffText(r.diff) : '—'}</div></div>
+    </div>
+    ${r.items.length ? html`<div class="cat-items">${r.items.map((it, i) => html`<button class="list-row" key=${i} onClick=${() => open(it)}>
+        <span class="li gray"><${Icon} name=${KIND_ICON[it.kind] || 'dots'} /></span>
+        <div class="lt"><div class="t">${it.name}</div><div class="s">${sub(it)}</div></div>
+        <div class="amt">${brl(it.amount)}</div>
+      </button>`)}</div>`
+    : html`<div class="empty">Nada lançado nesta categoria em ${monthNameLower(M)}.</div>`}
+    <p class="hint muted" style="font-size:11px;margin:10px 0 0">Toque num item para editar ou trocar a categoria.</p>
+  <//>`;
 }
 
 // ---------------- Obra ----------------
