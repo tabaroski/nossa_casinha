@@ -272,7 +272,16 @@ class Store {
     if (this.state.demo || !this.state.me) return;
     try {
       const res = await api('GET', '/api/activity?limit=40');
-      this.setState({ activity: res.items || [], activitySeq: res.seq || 0 });
+      const items = res.items || [];
+      // algo que um agente de IA (Muse, Claude…) acabou de lançar: avisa na tela também
+      if (this.activityLoaded) {
+        const seen = this.state.activity.reduce((mx, a) => (typeof a.id === 'number' && a.id > mx ? a.id : mx), 0);
+        for (const a of items.slice(0, 5).reverse()) {
+          if (a.via && a.id > seen && Date.now() - new Date(a.at).getTime() < 3 * 60e3) this.event('agent', `${a.via} ${a.note}`);
+        }
+      }
+      this.activityLoaded = true;
+      this.setState({ activity: items, activitySeq: res.seq || 0 });
     } catch { /* não é crítico */ }
   }
 

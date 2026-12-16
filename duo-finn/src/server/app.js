@@ -3,50 +3,14 @@ import { openDb } from './db/index.js';
 import * as A from './auth.js';
 import { MutationError } from './mutate.js';
 import { validateDoc } from './schema.js';
+import { VERSION } from './version.js';
+import { HttpError, JSON_HEADERS, json, readJson, clientIp, isSecure, originOf, nowISO, plusDays } from './http.js';
+import { createOAuth, isAgentPath, CORS_HEADERS, OAuthError, oauthErrorResponse, AgentAuthError } from './oauth.js';
+import { createMcp } from './mcp.js';
 
-export const VERSION = '1.1.0';
-
-class HttpError extends Error {
-  constructor(status, message, extra = {}) { super(message); this.status = status; this.extra = extra; }
-}
-
-const JSON_HEADERS = { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' };
-
-function json(data, status = 200, headers = {}) {
-  return new Response(JSON.stringify(data), { status, headers: { ...JSON_HEADERS, ...headers } });
-}
-
-async function readJson(request, max = 4 * 1024 * 1024) {
-  const len = Number(request.headers.get('content-length') || 0);
-  if (len > max) throw new HttpError(413, 'Requisição grande demais');
-  const text = await request.text();
-  if (text.length > max) throw new HttpError(413, 'Requisição grande demais');
-  if (!text) return {};
-  try { return JSON.parse(text); } catch { throw new HttpError(400, 'JSON inválido'); }
-}
-
-function clientIp(request) {
-  const xff = request.headers.get('x-forwarded-for');
-  if (xff) return xff.split(',')[0].trim();
-  return request.headers.get('x-real-ip') || request.headers.get('cf-connecting-ip') || 'local';
-}
-
-function isSecure(request, url) {
-  const proto = request.headers.get('x-forwarded-proto');
-  if (proto) return proto.split(',')[0].trim() === 'https';
-  return url.protocol === 'https:';
-}
-
-function originOf(request, url, env) {
-  if (env.PUBLIC_URL) return env.PUBLIC_URL.replace(/\/+$/, '');
-  const proto = (request.headers.get('x-forwarded-proto') || url.protocol.replace(':', '')).split(',')[0].trim();
-  const host = (request.headers.get('x-forwarded-host') || request.headers.get('host') || url.host).split(',')[0].trim();
-  return `${proto}://${host}`;
-}
+export { VERSION };
 
 const isYM = (s) => typeof s === 'string' && /^\d{4}-(0[1-9]|1[0-2])$/.test(s);
-const nowISO = () => new Date().toISOString();
-const plusDays = (d) => new Date(Date.now() + d * 864e5).toISOString();
 
 function initialOf(name) {
   const parts = String(name).trim().split(/\s+/);
@@ -67,7 +31,7 @@ function checkPassword(p) {
   return p;
 }
 
-export function createHandler({ env = process.env, hub = null } = {}) {
+export function createHandler({ env = process.env, hub = null, fetchImpl = globalThis.fetch } = {}) {
   const realtime = hub ? 'sse' : 'poll';
   let lastPrune = 0;
 
@@ -363,21 +327,33 @@ export function createHandler({ env = process.env, hub = null } = {}) {
     },
   };
 
+  // agentes de IA: login OAuth (descoberta, registro, autorização, token) e o endpoint MCP
+  const oauth = createOAuth({ env, requireAuth, fetchImpl });
+  const mcp = createMcp({ env, hub, bearer: oauth.bearer });
+  Object.assign(routes, oauth.routes, mcp.routes);
+
   const dynamic = [
     [/^\/api\/invite\/([A-Za-z0-9_-]{20,100})$/, 'GET', 'GET /api/invite/:token'],
     [/^\/api\/invite\/([A-Za-z0-9_-]{20,100})\/accept$/, 'POST', 'POST /api/invite/:token/accept'],
+    ...oauth.dynamic,
   ];
 
   return async function handle(request) {
     const url = new URL(request.url);
     const viaRewrite = url.searchParams.get('__p');
     if (viaRewrite != null && (url.pathname === '/api' || url.pathname === '/api/')) {
-      url.pathname = `/api/${viaRewrite}`;
+      // Vercel: /api/* e /.well-known/* chegam aqui reescritos (veja vercel.json)
+      url.pathname = viaRewrite.startsWith('.well-known/') ? `/${viaRewrite}` : `/api/${viaRewrite}`;
       url.searchParams.delete('__p');
     } else url.searchParams.delete('__p');
-    const ctx = { request, url, env, ip: clientIp(request), secure: isSecure(request, url), setCookie: null };
+    const ctx = { request, url, env, hub, ip: clientIp(request), secure: isSecure(request, url), setCookie: null };
+    const agentPath = isAgentPath(url.pathname);
     let res;
     try {
+      if (request.method === 'OPTIONS') {
+        if (!agentPath) throw new HttpError(405, 'Método não permitido');
+        return new Response(null, { status: 204, headers: CORS_HEADERS });
+      }
       const method = request.method === 'HEAD' ? 'GET' : request.method;
       let fn = routes[`${method} ${url.pathname}`];
       let arg;
@@ -387,9 +363,10 @@ export function createHandler({ env = process.env, hub = null } = {}) {
           if (mm && m === method) { fn = routes[key]; arg = mm[1]; break; }
         }
       }
-      if (!fn) throw new HttpError(url.pathname.startsWith('/api/') ? 404 : 404, 'Rota não encontrada');
-      if (method !== 'GET') {
+      if (!fn) throw new HttpError(404, 'Rota não encontrada');
+      if (method !== 'GET' && !agentPath) {
         // proteção contra CSRF: exige cabeçalho próprio do app e origem igual
+        // (as rotas dos agentes não usam cookie: autenticam por token ou credencial do app)
         if (request.headers.get('x-df-client') !== '1') throw new HttpError(403, 'Requisição recusada');
         const origin = request.headers.get('origin');
         if (origin) {
@@ -403,15 +380,20 @@ export function createHandler({ env = process.env, hub = null } = {}) {
       res = await fn(ctx, arg);
     } catch (e) {
       if (e instanceof HttpError) res = json({ error: e.message, ...e.extra }, e.status);
-      else if (e instanceof MutationError) res = json({ error: e.message }, 400);
+      else if (e instanceof OAuthError) res = oauthErrorResponse(e);
+      else if (e instanceof AgentAuthError) {
+        res = json({ error: e.code || 'unauthorized', error_description: e.description || 'Conecte o agente ao Duo Finn (login) ou envie um token pessoal no cabeçalho Authorization.' }, 401,
+          { 'www-authenticate': oauth.wwwAuthenticate(ctx, e) });
+      } else if (e instanceof MutationError) res = json({ error: e.message }, 400);
       else {
         console.error('[api]', e);
         res = json({ error: env.VERCEL && /DATABASE_URL|Postgres/.test(e.message) ? e.message : 'Erro interno no servidor' }, 500);
       }
     }
-    if (ctx.setCookie) {
+    if (ctx.setCookie || agentPath) {
       const h = new Headers(res.headers);
-      h.append('set-cookie', ctx.setCookie);
+      if (ctx.setCookie) h.append('set-cookie', ctx.setCookie);
+      if (agentPath) for (const [k, v] of Object.entries(CORS_HEADERS)) h.set(k, v);
       res = new Response(res.body, { status: res.status, headers: h });
     }
     return res;

@@ -2,9 +2,9 @@
 import { html, useState, useEffect } from '../vendor/preact-htm.js';
 import { Icon } from '../ui/core.js';
 import { store, api } from '../data/store.js';
-import { useStore, go } from '../app/state.js';
+import { useStore, go, ui } from '../app/state.js';
 
-function Brand() {
+export function Brand() {
   return html`<div class="auth-brand">
     <span class="duo"><span class="avatar c-blue">D</span><span class="avatar c-pink" style="margin-left:-6px;box-shadow:0 0 0 2px var(--surface)">F</span></span>
     <div><div class="brand-name">Duo Finn</div><div class="brand-sub">Finanças em casal</div></div>
@@ -19,12 +19,14 @@ function Login() {
   const submit = async (e) => {
     e.preventDefault();
     setBusy(true); setErr(null);
-    try { await store.login(email.trim(), password); go('visao'); } catch (e2) { setErr(e2.message); } finally { setBusy(false); }
+    // vindo de um pedido de conexão de agente (#/conectar/...), continua nele depois de entrar
+    try { await store.login(email.trim(), password); if (ui.route.page !== 'conectar') go('visao'); } catch (e2) { setErr(e2.message); } finally { setBusy(false); }
   };
+  const connecting = ui.route.page === 'conectar';
   return html`<form class="auth-card" onSubmit=${submit}>
     <${Brand} />
     <h1>Entrar</h1>
-    <p class="lead">Acesse as finanças da casa.</p>
+    <p class="lead">${connecting ? 'Entre com sua conta do Duo Finn para autorizar a conexão do agente de IA.' : 'Acesse as finanças da casa.'}</p>
     ${err ? html`<div class="form-error">${err}</div>` : null}
     <div class="field"><label for="em">E-mail</label><input id="em" class="input" type="email" autocomplete="username" value=${email} onInput=${(e) => setEmail(e.currentTarget.value)} required autofocus /></div>
     <div class="field"><label for="pw">Senha</label><input id="pw" class="input" type="password" autocomplete="current-password" value=${password} onInput=${(e) => setPassword(e.currentTarget.value)} required /></div>

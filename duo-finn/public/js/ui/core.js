@@ -75,7 +75,7 @@ export function Layers() {
     ${pop ? html`<${PopoverFrame} key=${pop.id} p=${pop} />` : null}
     <div class="toasts" role="status" aria-live="polite">
       ${layerState.toasts.map((t) => html`<div key=${t.id} class=${`toast ${t.tone || ''}`}>
-        ${t.tone === 'error' ? html`<${Icon} name="alert-triangle" />` : null}
+        ${t.icon ? html`<${Icon} name=${t.icon} />` : t.tone === 'error' ? html`<${Icon} name="alert-triangle" />` : null}
         <span>${t.text}</span>
         ${t.action ? html`<button onClick=${() => { t.action.run(); dismissToast(t.id); }}>${t.action.label}</button>` : null}
       </div>`)}
@@ -122,8 +122,8 @@ function ModalFrame({ m, top }) {
   </div>`;
 }
 
-export function Modal({ title, close, children, foot, wide = false, icon }) {
-  return html`<div class=${`modal ${wide ? 'wide' : ''}`} role="dialog" aria-modal="true" aria-label=${title}>
+export function Modal({ title, close, children, foot, wide = false, icon, cls = '' }) {
+  return html`<div class=${`modal ${wide ? 'wide' : ''} ${cls}`} role="dialog" aria-modal="true" aria-label=${title}>
     <div class="modal-head">
       ${icon ? html`<${Icon} name=${icon} />` : null}
       <h2>${title}</h2>

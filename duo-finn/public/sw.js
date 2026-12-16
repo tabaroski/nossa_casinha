@@ -1,6 +1,6 @@
 // Service worker: o app abre mesmo sem internet (os dados ficam no aparelho e sincronizam depois).
 // Estratégia "rede primeiro": online sempre pega a versão nova; offline usa a cópia guardada.
-const CACHE = 'duofinn-v2';
+const CACHE = 'duofinn-v4';
 const CORE = ['/', '/css/app.css', '/js/main.js', '/js/vendor/preact-htm.js', '/js/lib/icons.js', '/assets/fonts/InterVariable.woff2'];
 
 self.addEventListener('install', (e) => {

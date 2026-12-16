@@ -130,7 +130,8 @@ async function main() {
   const server = http.createServer(async (req, res) => {
     const pathname = (req.url || '/').split('?')[0];
     try {
-      if (pathname.startsWith('/api/')) return await sendResponse(req, res, await handle(toRequest(req)));
+      // API + descoberta OAuth dos agentes de IA (/.well-known/oauth-*)
+      if (pathname.startsWith('/api/') || pathname.startsWith('/.well-known/')) return await sendResponse(req, res, await handle(toRequest(req)));
       if (req.method !== 'GET' && req.method !== 'HEAD') { res.writeHead(405, SEC); return res.end(); }
       return serveStatic(req, res, pathname);
     } catch (e) {

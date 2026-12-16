@@ -24,6 +24,7 @@ export const ui = {
   theme: ls('theme') || (sysDark() ? 'dark' : 'light'),
   navOpen: false,
   moradiaMode: ls('moradia') || 'meu',
+  catMode: ls('categorias') || 'meu',
   cardIndex: 0,
   selDay: {},
 };
@@ -33,6 +34,7 @@ export function setUI(patch) {
   if ('month' in patch && patch.month) ss('month', patch.month);
   if ('theme' in patch) { ls('theme', patch.theme); applyTheme(); }
   if ('moradiaMode' in patch) ls('moradia', patch.moradiaMode);
+  if ('catMode' in patch) ls('categorias', patch.catMode);
   for (const l of listeners) l();
 }
 
